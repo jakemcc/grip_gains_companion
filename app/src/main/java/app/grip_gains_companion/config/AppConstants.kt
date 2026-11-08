@@ -99,6 +99,7 @@ object AppConstants {
     const val WHC06_MANUFACTURER_ID: Int = 0x0100  // 256 decimal
 
     // MARK: - BLE Commands
+    val PROGRESSOR_GET_BATTERY_VOLTAGE_COMMAND = byteArrayOf(0x6F)
     val PROGRESSOR_START_WEIGHT_COMMAND = byteArrayOf(101)
     val PROGRESSOR_SHUTDOWN_COMMAND = byteArrayOf(0x6E.toByte())
     // PitchSix Device Mode commands (write to Device Mode Characteristic)

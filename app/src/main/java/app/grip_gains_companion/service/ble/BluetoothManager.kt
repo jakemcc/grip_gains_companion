@@ -65,6 +65,7 @@ class BluetoothManager(private val context: Context) {
         postDelayed = { runnable, delayMs -> handler.postDelayed(runnable, delayMs) },
         removeCallbacks = { runnable -> handler.removeCallbacks(runnable) }
     )
+    private val progressorBatterySession = ProgressorBatterySession(::writeProgressorCommand)
     private var retryCount = 0
     private var pendingDevice: ForceDevice? = null
     private var shouldAutoReconnect = true
@@ -94,6 +95,9 @@ class BluetoothManager(private val context: Context) {
 
     private val _connectedDeviceType = MutableStateFlow<DeviceType?>(null)
     val connectedDeviceType: StateFlow<DeviceType?> = _connectedDeviceType.asStateFlow()
+
+    private val _deviceBatteryLevel = MutableStateFlow<Int?>(null)
+    val deviceBatteryLevel: StateFlow<Int?> = _deviceBatteryLevel.asStateFlow()
 
     private val _selectedDeviceType = MutableStateFlow(DeviceType.TINDEQ_PROGRESSOR)
     val selectedDeviceType: StateFlow<DeviceType> = _selectedDeviceType.asStateFlow()
@@ -263,6 +267,7 @@ class BluetoothManager(private val context: Context) {
         bluetoothGatt?.close()
         bluetoothGatt = null
 
+        resetDeviceBattery()
         pendingDevice = device
         shouldAutoReconnect = true
         _connectionState.value = ConnectionState.Connecting
@@ -342,6 +347,7 @@ class BluetoothManager(private val context: Context) {
     }
 
     private fun finishDisconnect(preserveAutoReconnect: Boolean) {
+        resetDeviceBattery()
         pendingDevice = null
 
         // Stop device-specific services
@@ -376,6 +382,7 @@ class BluetoothManager(private val context: Context) {
     private val gattCallback = object : BluetoothGattCallback() {
 
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (gatt !== bluetoothGatt) return
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     Log.i(TAG, "Connected to ${gatt.device.name}")
@@ -394,6 +401,7 @@ class BluetoothManager(private val context: Context) {
                 }
 
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    resetDeviceBattery()
                     Log.i(TAG, "Disconnected")
                     
                     // If auto-reconnect is enabled, set Reconnecting state instead of Disconnected
@@ -418,6 +426,7 @@ class BluetoothManager(private val context: Context) {
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (gatt !== bluetoothGatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.e(TAG, "Service discovery failed: $status")
                 return
@@ -439,13 +448,14 @@ class BluetoothManager(private val context: Context) {
             descriptor: BluetoothGattDescriptor,
             status: Int
         ) {
+            if (gatt !== bluetoothGatt) return
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 AppLogger.i(TAG, "Notifications enabled successfully for ${descriptor.characteristic.uuid}")
                 Log.i(TAG, "Notifications enabled")
                 // Start measurement based on device type
                 val deviceType = pendingDevice?.type
                 when (deviceType) {
-                    DeviceType.TINDEQ_PROGRESSOR -> startProgressorMeasurement()
+                    DeviceType.TINDEQ_PROGRESSOR -> progressorBatterySession.start()
                     DeviceType.PITCH_SIX_FORCE_BOARD -> pitchSixService?.let { service ->
                         pitchSixDeviceModeCharacteristic?.let { char ->
                             AppLogger.i(TAG, "Sending start streaming command to Device Mode characteristic ${char.uuid}")
@@ -466,6 +476,7 @@ class BluetoothManager(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
         ) {
+            if (gatt !== bluetoothGatt) return
             //AppLogger.d(TAG, "onCharacteristicChanged: ${characteristic.uuid}, ${value.size} bytes")
             handleCharacteristicChanged(characteristic, value)
         }
@@ -476,6 +487,7 @@ class BluetoothManager(private val context: Context) {
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic
         ) {
+            if (gatt !== bluetoothGatt) return
             @Suppress("DEPRECATION")
             val value = characteristic.value
             AppLogger.d(TAG, "onCharacteristicChanged (legacy): ${characteristic.uuid}, ${value?.size ?: 0} bytes")
@@ -505,7 +517,10 @@ class BluetoothManager(private val context: Context) {
             characteristic: BluetoothGattCharacteristic,
             status: Int
         ) {
-            tindeqShutdownCoordinator.onWriteComplete(characteristic.uuid)
+            if (gatt !== bluetoothGatt) return
+            val startupAck = characteristic.uuid == AppConstants.PROGRESSOR_WRITE_CHARACTERISTIC_UUID &&
+                progressorBatterySession.onWriteComplete(status == BluetoothGatt.GATT_SUCCESS)
+            if (!startupAck) tindeqShutdownCoordinator.onWriteComplete(characteristic.uuid)
 
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 AppLogger.i(TAG, "Write successful to ${characteristic.uuid}")
@@ -539,16 +554,9 @@ class BluetoothManager(private val context: Context) {
         enableNotifications(gatt, notifyCharacteristic!!)
     }
 
-    private fun startProgressorMeasurement() {
-        if (writeCharacteristic == null) {
-            Log.e(TAG, "Write characteristic not available")
-            return
-        }
-
-        Log.i(TAG, "Sending start weight command...")
-        if (!writeProgressorCommand(AppConstants.PROGRESSOR_START_WEIGHT_COMMAND)) {
-            Log.e(TAG, "Failed to queue start weight command")
-        }
+    private fun resetDeviceBattery() {
+        _deviceBatteryLevel.value = null
+        progressorBatterySession.reset()
     }
 
     private fun sendProgressorShutdownCommand(command: ByteArray): Boolean {
@@ -585,6 +593,11 @@ class BluetoothManager(private val context: Context) {
     }
 
     private fun parseProgressorNotification(data: ByteArray) {
+        progressorBatterySession.batteryLevel(data)?.let { level ->
+            _deviceBatteryLevel.value = level
+            AppLogger.i(TAG, "Progressor battery: approximately $level%")
+            return
+        }
         // Verify packet type and minimum size
         if (data.size < AppConstants.PACKET_MIN_SIZE ||
             data[0] != AppConstants.WEIGHT_DATA_PACKET_TYPE) {

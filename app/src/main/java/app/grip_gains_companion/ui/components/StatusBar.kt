@@ -47,6 +47,7 @@ fun StatusBar(
     onUnitToggle: () -> Unit,
     onMutePhoneDuringGripToggle: () -> Unit,
     onSettingsTap: () -> Unit,
+    batteryLevel: Int? = null,
     modifier: Modifier = Modifier
 ) {
     val backgroundColor = MaterialTheme.colorScheme.surface
@@ -60,6 +61,7 @@ fun StatusBar(
     ) {
         if (expanded) {
             ExpandedLayout(
+                batteryLevel = batteryLevel,
                 force = force,
                 engaged = engaged,
                 calibrating = calibrating,
@@ -79,6 +81,7 @@ fun StatusBar(
             )
         } else {
             CompactLayout(
+                batteryLevel = batteryLevel,
                 force = force,
                 engaged = engaged,
                 calibrating = calibrating,
@@ -112,6 +115,7 @@ fun StatusBar(
 
 @Composable
 private fun CompactLayout(
+    batteryLevel: Int?,
     force: Double,
     engaged: Boolean,
     calibrating: Boolean,
@@ -168,6 +172,8 @@ private fun CompactLayout(
             useLbs = useLbs
         )
         
+        batteryLevel?.let { BatteryBadge(it) }
+
         // State badge
         StateBadge(
             engaged = engaged,
@@ -187,6 +193,7 @@ private fun CompactLayout(
 
 @Composable
 private fun ExpandedLayout(
+    batteryLevel: Int?,
     force: Double,
     engaged: Boolean,
     calibrating: Boolean,
@@ -230,6 +237,11 @@ private fun ExpandedLayout(
         
         Spacer(modifier = Modifier.weight(1f))
         
+        batteryLevel?.let {
+            BatteryBadge(it)
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+
         StateBadge(
             engaged = engaged,
             calibrating = calibrating,

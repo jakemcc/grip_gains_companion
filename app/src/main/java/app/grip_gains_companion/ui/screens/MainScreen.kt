@@ -15,6 +15,7 @@ import app.grip_gains_companion.model.ForceHistoryEntry
 import app.grip_gains_companion.service.ProgressorHandler
 import app.grip_gains_companion.service.ble.BluetoothManager
 import app.grip_gains_companion.service.web.WebViewBridge
+import app.grip_gains_companion.ui.components.BatteryBadge
 import app.grip_gains_companion.ui.components.ForceGraph
 import app.grip_gains_companion.ui.components.QuickAction
 import app.grip_gains_companion.ui.components.gripFloatingQuickActionPlacement
@@ -55,6 +56,7 @@ fun MainScreen(
     val connectionState by bluetoothManager.connectionState.collectAsState()
     val isConnected = connectionState == ConnectionState.Connected || simulatedForceActive
     val isReconnecting = connectionState == ConnectionState.Reconnecting
+    val deviceBatteryLevel by bluetoothManager.deviceBatteryLevel.collectAsState()
     val selectedDeviceType by bluetoothManager.selectedDeviceType.collectAsState()
     
     // Progressor handler state
@@ -96,6 +98,7 @@ fun MainScreen(
             // Status bar (only when connected)
             if (isConnected && showStatusBar) {
                 StatusBar(
+                    batteryLevel = deviceBatteryLevel,
                     force = currentForce,
                     engaged = state.isEngaged,
                     calibrating = state.isCalibrating,
@@ -119,14 +122,21 @@ fun MainScreen(
             
             // Force graph (when connected or reconnecting)
             if ((isConnected || isReconnecting) && showForceGraph) {
-                ForceGraph(
-                    forceHistory = forceHistory,
-                    useLbs = useLbs,
-                    windowSeconds = forceGraphWindow,
-                    targetWeight = effectiveTargetWeight,
-                    tolerance = if (enableTargetWeight || simulatedForceActive) weightTolerance else null,
-                    isReconnecting = isReconnecting
-                )
+                Box {
+                    ForceGraph(
+                        forceHistory = forceHistory,
+                        useLbs = useLbs,
+                        windowSeconds = forceGraphWindow,
+                        targetWeight = effectiveTargetWeight,
+                        tolerance = if (enableTargetWeight || simulatedForceActive) weightTolerance else null,
+                        isReconnecting = isReconnecting
+                    )
+                    if (!showStatusBar && isConnected) {
+                        deviceBatteryLevel?.let {
+                            BatteryBadge(it, Modifier.align(Alignment.TopStart).padding(8.dp))
+                        }
+                    }
+                }
             }
 
             if (
